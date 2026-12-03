@@ -47,7 +47,7 @@
         "check": [
             "@composer validate --strict",
             "ecs check",
-            "phpstan analyse --no-progress",
+            "phpstan analyse --no-progress --memory-limit=512M",
             "deptrac analyse --no-progress --fail-on-uncovered",
             "phpunit"
         ]
