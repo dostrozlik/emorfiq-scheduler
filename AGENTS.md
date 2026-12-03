@@ -3,6 +3,11 @@
 Task scheduler with a distributed mutex (Laravel 13, PHP 8.5, MySQL, Redis), built as a job-application assignment.
 Design: `docs/superpowers/specs/2026-12-03-scheduler-mutex-design.md`.
 
+README (Czech, for the hiring team) is the record of decisions; keep it in sync when behaviour changes:
+- interfaces with full signatures: `README.md#4-rozhraní`;
+- decisions and rejected alternatives: `README.md#5-rozhodnutí-a-alternativy`;
+- assumptions: `README.md#9-předpoklady`; known limitations: `README.md#10-známá-omezení`.
+
 ## Commands
 
 Never run PHP or Composer on the host. Everything runs in Docker; `dc` below means `docker compose run --rm -T app`.
