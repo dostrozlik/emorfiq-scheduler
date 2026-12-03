@@ -19,7 +19,7 @@ A new backend must have a test class that extends `tests/Contract/Mutex/MutexCon
 
 ## Backends
 
-- MySQL: a dedicated PDO connection, never Laravel's, so app reconnects or transactions cannot drop locks. `GET_LOCK` with the timeout rounded up to whole seconds, ownership via `IS_USED_LOCK(name) = CONNECTION_ID()`. Names longer than 64 characters are hashed.
+- MySQL: a dedicated PDO connection, never Laravel's, so app reconnects or transactions cannot drop locks. `GET_LOCK` with the timeout rounded up to whole seconds, ownership via `IS_USED_LOCK(name) = CONNECTION_ID()`. Every name is hashed as sha1 of the database name, a NUL byte and the exact name bytes (case-sensitive, 40 characters, scoped to the schema). One connection may hold a name only once, even across several `MySqlMutex` instances.
 - Redis: `SET name token NX PX ttl` with a random token; release and refresh are compare-and-delete / compare-and-pexpire Lua scripts. The TTL is refreshed by the supervisor while the task runs.
 
 ## Layers
