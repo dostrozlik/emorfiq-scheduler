@@ -1,6 +1,6 @@
 deptrac:
   paths:
-    - tests
+    - src
   layers:
     - name: MutexDomain
       collectors:
