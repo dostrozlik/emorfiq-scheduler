@@ -1,0 +1,17 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+use Emorfiq\Tooling\CommitMessage\ConventionalCommitValidator;
+
+require __DIR__ . '/../../vendor/autoload.php';
+
+$message = file_get_contents($argv[1] ?? '');
+$violations = (new ConventionalCommitValidator())->validate($message === false ? '' : $message);
+
+foreach ($violations as $violation) {
+    fwrite(STDERR, $violation . PHP_EOL);
+}
+
+exit($violations === [] ? 0 : 1);

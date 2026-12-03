@@ -43,6 +43,6 @@ Module details: `src/Mutex/AGENTS.md`, `src/Scheduling/AGENTS.md`.
 - Conventional Commits: `type(scope): description`.
 - Types: feat, fix, refactor, perf, style, test, docs, build, ops, chore.
 - Description is lowercase imperative, no trailing period; subject at most 72 characters.
-- Add a blank line, then a body explaining why.
+- Add a blank line, then a body explaining why; the commit-msg hook rejects a missing body for every type except chore (`fixup!`, `squash!` and `amend!` commits are exempt, but the message an `amend!` carries is checked).
 - Fix earlier commits with `git commit --fixup <sha>` and `git rebase -i --autosquash` before pushing.
 - The pre-commit hook runs `make check`; never skip it.

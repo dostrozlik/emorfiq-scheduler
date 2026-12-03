@@ -13,6 +13,7 @@ use Symplify\EasyCodingStandard\Config\ECSConfig;
 return ECSConfig::configure()
     ->withPaths([
         __DIR__ . '/tests',
+        __DIR__ . '/tools',
         __DIR__ . '/bootstrap/app.php',
         __DIR__ . '/ecs.php',
     ])

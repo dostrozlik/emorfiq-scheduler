@@ -5,4 +5,6 @@ parameters:
     level: 10
     paths:
         - tests
+        - tools
+        - tools/bin/commit-msg
         - bootstrap/app.php

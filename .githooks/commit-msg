@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+exec env UID="$(id -u)" GID="$(id -g)" docker compose run --rm -T app php tools/bin/commit-msg "$1"
