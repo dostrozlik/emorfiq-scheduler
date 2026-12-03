@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+         bootstrap="tests/bootstrap.php"
+         colors="true"
+         cacheDirectory=".phpunit.cache"
+         failOnWarning="true"
+         failOnNotice="true"
+         failOnRisky="true"
+         failOnDeprecation="true"
+         beStrictAboutOutputDuringTests="true">
+    <testsuites>
+        <testsuite name="end-to-end">
+            <directory>tests/EndToEnd</directory>
+        </testsuite>
+    </testsuites>
+    <php>
+        <env name="APP_ENV" value="testing" force="true"/>
+        <env name="DB_CONNECTION" value="mysql" force="true"/>
+        <env name="DB_DATABASE" value="scheduler_test" force="true"/>
+        <env name="CACHE_STORE" value="file" force="true"/>
+        <!-- Tests and the processes they start must never touch Redis database 0. -->
+        <env name="REDIS_DB" value="15" force="true"/>
+        <env name="SCHEDULER_TASKS_PATH" value="tests/EndToEnd/Fixtures/tasks.php" force="true"/>
+    </php>
+</phpunit>

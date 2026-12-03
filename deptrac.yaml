@@ -1,0 +1,60 @@
+deptrac:
+  paths:
+    - tests
+  layers:
+    - name: MutexDomain
+      collectors:
+        - { type: directory, value: src/Mutex/Domain/.* }
+    - name: MutexInfrastructure
+      collectors:
+        - type: bool
+          must:
+            - { type: directory, value: src/Mutex/Infrastructure/.* }
+          must_not:
+            - { type: directory, value: src/Mutex/Infrastructure/Laravel/.* }
+    - name: MutexLaravel
+      collectors:
+        - { type: directory, value: src/Mutex/Infrastructure/Laravel/.* }
+    - name: SchedulingDomain
+      collectors:
+        - { type: directory, value: src/Scheduling/Domain/.* }
+    - name: SchedulingApplication
+      collectors:
+        - { type: directory, value: src/Scheduling/Application/.* }
+    - name: SchedulingInfrastructure
+      collectors:
+        - type: bool
+          must:
+            - { type: directory, value: src/Scheduling/Infrastructure/.* }
+          must_not:
+            - { type: directory, value: src/Scheduling/Infrastructure/Laravel/.* }
+    - name: SchedulingLaravel
+      collectors:
+        - { type: directory, value: src/Scheduling/Infrastructure/Laravel/.* }
+    - name: Illuminate
+      collectors:
+        - { type: classNameRegex, value: '#^Illuminate\\#' }
+    - name: Symfony
+      collectors:
+        - { type: classNameRegex, value: '#^Symfony\\#' }
+    - name: Psr
+      collectors:
+        - { type: classNameRegex, value: '#^Psr\\#' }
+    - name: CronLib
+      collectors:
+        - { type: classNameRegex, value: '#^Cron\\#' }
+  ruleset:
+    MutexDomain: []
+    MutexInfrastructure: [MutexDomain]
+    MutexLaravel: [MutexDomain, MutexInfrastructure, Illuminate]
+    SchedulingDomain: [CronLib]
+    SchedulingApplication: [SchedulingDomain, MutexDomain, Psr]
+    SchedulingInfrastructure: [SchedulingDomain, SchedulingApplication, Symfony, Psr]
+    SchedulingLaravel:
+      - SchedulingDomain
+      - SchedulingApplication
+      - SchedulingInfrastructure
+      - MutexDomain
+      - Illuminate
+      - Symfony
+      - Psr
