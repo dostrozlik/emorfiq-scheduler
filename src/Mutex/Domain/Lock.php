@@ -20,6 +20,7 @@ interface Lock
 
     /**
      * @throws LockLost when the lock is no longer held by this owner
+     * @throws MutexUnavailable when the backend cannot be reached; the lock may still be held
      */
     public function refresh(): void;
 

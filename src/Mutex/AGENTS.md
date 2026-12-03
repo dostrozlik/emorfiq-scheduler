@@ -7,11 +7,11 @@ A framework-independent distributed mutex. The scheduler depends only on the Dom
 - `Mutex::tryAcquire(LockName): ?Lock` never blocks; it returns `null` when another owner (or this owner already) holds the name.
 - `Mutex::acquire(LockName, int $timeoutMs): ?Lock` waits up to the timeout and returns `null` when it expires; a backend may round the wait up to its granularity (MySQL: whole seconds). `0` behaves like `tryAcquire`; a negative timeout throws `\InvalidArgumentException`.
 - `LockName` is 1-200 characters of `[A-Za-z0-9._:-]` and is case-sensitive. Backend limits (for example MySQL's 64 characters) are the adapter's problem.
-- `Lock::isHeld()` asks the backend whether this owner still holds the lock.
-- `Lock::refresh()` extends the lease (Redis) or verifies the connection (MySQL). It throws `LockLost` when this owner no longer holds the lock, including after `release()`.
+- `Lock::isHeld()` asks the backend whether this owner still holds the lock. It throws `MutexUnavailable` when the backend cannot be reached or cannot answer; a backend whose lock dies with its connection returns `false` once that connection is lost (MySQL: only error 2006, 2013 or 4031 mean loss; any other failed ownership query throws and leaves the handle usable, so a later `isHeld()`, `refresh()` or `release()` can still succeed). Callers must handle both.
+- `Lock::refresh()` extends the lease (Redis) or verifies the connection (MySQL). It throws `LockLost` when this owner no longer holds the lock, including after `release()`, and `MutexUnavailable` on a transient backend failure (the lock may still be held; callers may retry).
 - `Lock::release()` is owner-checked and idempotent: it never releases someone else's lock and never throws when called twice.
 - A `Lock` handle represents exactly one acquisition. After `release()` or loss it never affects a later holder of the same name, even one acquired through the same `Mutex` instance: `isHeld()` is false, `refresh()` throws `LockLost`, `release()` does nothing.
-- `MutexUnavailable` means the backend cannot be reached; `tryAcquire`, `acquire`, `refresh`, `release` and (on Redis) `isHeld` may throw it. All exceptions extend `MutexException`.
+- `MutexUnavailable` means the backend cannot be reached; `tryAcquire`, `acquire`, `refresh`, `release` and `isHeld` may throw it (on MySQL `tryAcquire`/`acquire` also when the ownership check of a lock already held on the same connection fails). All exceptions extend `MutexException`.
 
 ## Adding a backend
 
