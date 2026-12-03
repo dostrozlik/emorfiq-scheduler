@@ -6,6 +6,7 @@ parameters:
     paths:
         - src
         - tests
+        - database/migrations
         - tools
         - tools/bin/commit-msg
         - bootstrap/app.php

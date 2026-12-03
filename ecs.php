@@ -14,6 +14,7 @@ return ECSConfig::configure()
     ->withPaths([
         __DIR__ . '/src',
         __DIR__ . '/tests',
+        __DIR__ . '/database/migrations',
         __DIR__ . '/tools',
         __DIR__ . '/bootstrap/app.php',
         __DIR__ . '/ecs.php',
