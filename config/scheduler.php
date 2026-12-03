@@ -41,6 +41,16 @@ return [
         'refresh_interval_ms' => 10_000,
     ],
 
+    // scheduler:prune-runs and the daily scheduler.prune-runs task delete runs whose slot is older than this.
+    'retention' => [
+        // 1 to 36 500 days; runs of the last day by the database's clock are always kept.
+        'days' => (int) env('SCHEDULER_RETENTION_DAYS', 90),
+        // Id range per DELETE (100 to 50 000), so at most that many rows; fewer where ids are missing.
+        'batch_size' => (int) env('SCHEDULER_RETENTION_BATCH_SIZE', 5_000),
+        // Pause between batches so that replicas keep up.
+        'pause_ms' => (int) env('SCHEDULER_RETENTION_PAUSE_MS', 0),
+    ],
+
     // Absolute, or relative to the base path.
     'tasks_path' => env('SCHEDULER_TASKS_PATH', 'config/scheduler-tasks.php'),
 ];

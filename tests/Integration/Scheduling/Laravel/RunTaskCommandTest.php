@@ -7,6 +7,7 @@ namespace Emorfiq\Tests\Integration\Scheduling\Laravel;
 use Emorfiq\Mutex\Domain\Mutex;
 use Emorfiq\Mutex\Domain\MutexUnavailable;
 use Emorfiq\Scheduling\Application\ShutdownSignal;
+use Emorfiq\Scheduling\Application\SupervisorCommand;
 use Emorfiq\Scheduling\Infrastructure\Laravel\RunTaskCommand;
 use Emorfiq\Scheduling\Infrastructure\ShutdownFlag;
 use Emorfiq\Tests\LaravelTestCase;
@@ -14,8 +15,6 @@ use Emorfiq\Tests\Support\MySqlConnections;
 use Emorfiq\Tests\Support\RecordFile;
 use Emorfiq\Tests\Support\Scheduling\SpyLogger;
 use Illuminate\Contracts\Console\Kernel;
-use Illuminate\Contracts\Debug\ExceptionHandler;
-use Illuminate\Foundation\Exceptions\Handler;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\Output\BufferedOutput;
 
@@ -28,9 +27,6 @@ final class RunTaskCommandTest extends LaravelTestCase
     protected function setUp(): void
     {
         parent::setUp();
-
-        // Kernel::all() builds every artisan command, and Laravel's queue commands need an exception handler.
-        $this->app->singletonIf(ExceptionHandler::class, Handler::class);
 
         $this->connection = MySqlConnections::create();
         $this->connection->exec('TRUNCATE TABLE scheduled_task_runs');
@@ -53,6 +49,44 @@ final class RunTaskCommandTest extends LaravelTestCase
         self::assertCount(1, $rows);
         self::assertSame('succeeded', $rows[0]['outcome']);
         self::assertSame("fixture.recording 2026-12-03T08:00Z\n", $this->recordFile->contents());
+    }
+
+    public function testBrokenDefinitionOfAnotherTaskDoesNotStopThisOne(): void
+    {
+        config()->set('scheduler.tasks_path', 'tests/EndToEnd/Fixtures/tasks-with-broken-definitions.php');
+
+        self::assertSame(0, $this->runTask('fixture.recording', '2026-12-03T08:00Z'));
+
+        self::assertSame('succeeded', $this->rows()[0]['outcome']);
+        self::assertSame("fixture.recording 2026-12-03T08:00Z\n", $this->recordFile->contents());
+    }
+
+    public function testBrokenDefinitionOfTheTaskItselfFailsBeforeTheClaim(): void
+    {
+        config()->set('scheduler.tasks_path', 'tests/EndToEnd/Fixtures/tasks-with-broken-definitions.php');
+
+        try {
+            $this->runTask('fixture.never', '2026-12-03T08:00Z');
+            self::fail('Expected InvalidArgumentException.');
+        } catch (\InvalidArgumentException $e) {
+            self::assertStringStartsWith('tasks[1].cron is invalid', $e->getMessage());
+        }
+
+        self::assertSame([], $this->rows());
+    }
+
+    public function testDuplicateIdsFailBeforeTheClaim(): void
+    {
+        config()->set('scheduler.tasks_path', 'tests/EndToEnd/Fixtures/tasks-with-duplicate-ids.php');
+
+        try {
+            $this->runTask('fixture.recording', '2026-12-03T08:00Z');
+            self::fail('Expected InvalidArgumentException.');
+        } catch (\InvalidArgumentException $e) {
+            self::assertSame('tasks[1].id duplicates tasks[0].id', $e->getMessage());
+        }
+
+        self::assertSame([], $this->rows());
     }
 
     public function testFailingJobExitsOneAndStoresOnlyExceptionClass(): void
@@ -88,7 +122,7 @@ final class RunTaskCommandTest extends LaravelTestCase
 
     public function testSubscribesToTerminationSignalsWithoutExiting(): void
     {
-        $command = $this->app->make(Kernel::class)->all()['scheduler:run-task'];
+        $command = $this->app->make(Kernel::class)->all()[SupervisorCommand::NAME];
         self::assertInstanceOf(RunTaskCommand::class, $command);
         $flag = $this->app->make(ShutdownFlag::class);
 
@@ -235,7 +269,7 @@ final class RunTaskCommandTest extends LaravelTestCase
     private function runTask(string $taskId, string $slot, string &$output = ''): int
     {
         $buffer = new BufferedOutput();
-        $exitCode = $this->app->make(Kernel::class)->call('scheduler:run-task', [
+        $exitCode = $this->app->make(Kernel::class)->call(SupervisorCommand::NAME, [
             'taskId' => $taskId,
             'slot' => $slot,
         ], $buffer);

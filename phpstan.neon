@@ -8,6 +8,7 @@ parameters:
         - vendor/symplify/easy-coding-standard/vendor/friendsofphp/php-cs-fixer/src
     paths:
         - src
+        - app
         - tests
         - database/migrations
         - tools

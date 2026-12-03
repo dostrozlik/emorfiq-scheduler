@@ -17,6 +17,7 @@ test:
 	$(DC) vendor/bin/phpunit $(ARGS)
 
 up:
+	$(DC) php artisan migrate
 	docker compose --profile scheduler up -d
 
 down:

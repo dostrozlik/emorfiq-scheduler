@@ -17,7 +17,11 @@ final class ConfigTaskLoader
     private const array OPTIONAL_KEYS = ['timezone', 'prevent_overlap'];
 
     /**
-     * @return list<ScheduledTask>
+     * Checks the shape, types, ids (including duplicates) and timezones of every definition at once; the cron
+     * expression and the job class, which cost the most, are checked when the registry builds the task
+     * (TaskRegistry::defer()). Both raise \InvalidArgumentException naming the definition, e.g. tasks[1].cron.
+     *
+     * @return list<array{TaskId, \Closure(): ScheduledTask}>
      */
     public function load(mixed $definitions): array
     {
@@ -30,7 +34,7 @@ final class ConfigTaskLoader
 
         foreach ($definitions as $index => $definition) {
             $task = $this->task($index, $definition);
-            $id = $task->id->toString();
+            $id = $task[0]->toString();
 
             if (isset($firstIndexById[$id])) {
                 throw $this->invalid($index, 'id', sprintf('duplicates tasks[%d].id', $firstIndexById[$id]));
@@ -43,7 +47,10 @@ final class ConfigTaskLoader
         return $tasks;
     }
 
-    private function task(int $index, mixed $definition): ScheduledTask
+    /**
+     * @return array{TaskId, \Closure(): ScheduledTask}
+     */
+    private function task(int $index, mixed $definition): array
     {
         if (! is_array($definition)) {
             throw new \InvalidArgumentException(sprintf('tasks[%d] must be an array.', $index));
@@ -78,22 +85,24 @@ final class ConfigTaskLoader
         }
 
         try {
-            $expression = CronExpression::fromString($cron);
-        } catch (SchedulingException $e) {
-            throw $this->invalid($index, 'cron', 'is invalid: ' . $e->getMessage(), $e);
-        }
-
-        try {
             $zone = new \DateTimeZone($timezone);
         } catch (\DateInvalidTimeZoneException $e) {
             throw $this->invalid($index, 'timezone', 'is an unknown timezone', $e);
         }
 
-        try {
-            return new ScheduledTask($taskId, $expression, $job, $zone, $preventOverlap);
-        } catch (InvalidScheduledTask $e) {
-            throw $this->invalid($index, 'job', 'is invalid: ' . $e->getMessage(), $e);
-        }
+        return [$taskId, function () use ($index, $taskId, $cron, $job, $zone, $preventOverlap): ScheduledTask {
+            try {
+                $expression = CronExpression::fromString($cron);
+            } catch (SchedulingException $e) {
+                throw $this->invalid($index, 'cron', 'is invalid: ' . $e->getMessage(), $e);
+            }
+
+            try {
+                return new ScheduledTask($taskId, $expression, $job, $zone, $preventOverlap);
+            } catch (InvalidScheduledTask $e) {
+                throw $this->invalid($index, 'job', 'is invalid: ' . $e->getMessage(), $e);
+            }
+        }];
     }
 
     /**

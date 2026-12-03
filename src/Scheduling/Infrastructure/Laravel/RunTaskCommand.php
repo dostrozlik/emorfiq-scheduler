@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Emorfiq\Scheduling\Infrastructure\Laravel;
 
+use Emorfiq\Scheduling\Application\SupervisorCommand;
 use Emorfiq\Scheduling\Application\TaskSupervisor;
 use Emorfiq\Scheduling\Domain\RunFailure;
 use Emorfiq\Scheduling\Domain\RunOutcome;
@@ -19,7 +20,7 @@ use Symfony\Component\Console\Output\OutputInterface;
 
 final class RunTaskCommand extends Command implements SignalableCommandInterface
 {
-    protected $signature = 'scheduler:run-task {taskId : Task id} {slot : Scheduled minute, e.g. 2026-12-03T08:00Z}';
+    protected $signature = SupervisorCommand::NAME . ' {taskId : Task id} {slot : Scheduled minute, e.g. 2026-12-03T08:00Z}';
 
     protected $description = 'Supervise one run of a scheduled task for one slot';
 
