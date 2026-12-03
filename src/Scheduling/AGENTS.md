@@ -34,10 +34,10 @@ Only `Succeeded`, `Failed` and `SkippedOverlap` are recorded in the ledger (`Run
 
 ## Tests
 
-- `tests/Unit/Scheduling` covers the Domain and needs no services.
+- `tests/Unit/Scheduling` covers the Domain, the Application layer (with fakes from `tests/Support`) and the service-free Infrastructure classes; it needs no services.
 - Ledger and Laravel adapters are tested in `tests/Integration` (MySQL, Redis); real processes in `tests/EndToEnd`.
-- Test jobs live in `tests/Support/Scheduling/Jobs`.
+- Test jobs live in `tests/Support/Scheduling/Jobs` (unit tests) and `tests/EndToEnd/Fixtures/Jobs` (the tasks of `tests/EndToEnd/Fixtures/tasks.php`, run by real workers).
 
 ## Layers
 
-Deptrac: Scheduling Domain imports only `Cron\` (dragonmantank/cron-expression) and never `Emorfiq\Mutex`; the mutex is used through its Domain interfaces from Application.
+Deptrac: Scheduling Domain imports only `Cron\` (dragonmantank/cron-expression) and never `Emorfiq\Mutex`; the mutex is used through its Domain interfaces from Application. `Infrastructure/Laravel` also sees only the mutex's Domain: choosing and configuring the backend, including checking the supervisor's refresh interval against it, belongs to `MutexServiceProvider`.

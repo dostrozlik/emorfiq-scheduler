@@ -11,6 +11,7 @@ use Emorfiq\Scheduling\Domain\RunNotOpen;
 use Emorfiq\Scheduling\Domain\RunOutcome;
 use Emorfiq\Scheduling\Domain\ScheduledSlot;
 use Emorfiq\Scheduling\Domain\TaskId;
+use Emorfiq\Shared\Infrastructure\MySql\ConnectionLost;
 
 final class MySqlRunLedger implements RunLedger
 {
@@ -19,9 +20,6 @@ final class MySqlRunLedger implements RunLedger
     private const int HOST_LIMIT = 255;
 
     private const int ERROR_LIMIT = 2000;
-
-    // Server gone away, connection lost during query, disconnected for inactivity (wait_timeout, MySQL 8.0.24+).
-    private const array CONNECTION_LOST = [2006, 2013, 4031];
 
     private \PDO $connection;
 
@@ -69,7 +67,7 @@ final class MySqlRunLedger implements RunLedger
         try {
             $closed = $this->close($values);
         } catch (\PDOException $exception) {
-            if (! in_array($exception->errorInfo[1] ?? null, self::CONNECTION_LOST, true)) {
+            if (! ConnectionLost::is($exception)) {
                 throw $exception;
             }
 

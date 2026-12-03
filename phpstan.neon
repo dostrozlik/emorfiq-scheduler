@@ -3,6 +3,9 @@ includes:
 
 parameters:
     level: 10
+    # ECS bundles php-cs-fixer outside Composer's autoloader; ecs.php names its fixer classes.
+    scanDirectories:
+        - vendor/symplify/easy-coding-standard/vendor/friendsofphp/php-cs-fixer/src
     paths:
         - src
         - tests
@@ -10,3 +13,11 @@ parameters:
         - tools
         - tools/bin/commit-msg
         - bootstrap/app.php
+        - bootstrap/providers.php
+        - config/cache.php
+        - config/logging.php
+        - config/scheduler.php
+        - config/scheduler-tasks.php
+        - artisan
+        - routes
+        - ecs.php

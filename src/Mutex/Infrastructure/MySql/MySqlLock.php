@@ -8,12 +8,10 @@ use Emorfiq\Mutex\Domain\Lock;
 use Emorfiq\Mutex\Domain\LockLost;
 use Emorfiq\Mutex\Domain\LockName;
 use Emorfiq\Mutex\Domain\MutexUnavailable;
+use Emorfiq\Shared\Infrastructure\MySql\ConnectionLost;
 
 final class MySqlLock implements Lock
 {
-    // Server gone away, connection lost during query, disconnected for inactivity (wait_timeout, MySQL 8.0.24+).
-    private const array CONNECTION_LOST = [2006, 2013, 4031];
-
     // GET_LOCK is re-entrant, so the connection alone cannot tell this acquisition from a later one.
     private bool $finished = false;
 
@@ -38,7 +36,7 @@ final class MySqlLock implements Lock
             $held = $this->ownedByConnection();
         } catch (\PDOException $exception) {
             // Only a lost connection takes the session, and with it the lock; after any other failure it may still be held.
-            if (! in_array($exception->errorInfo[1] ?? null, self::CONNECTION_LOST, true)) {
+            if (! ConnectionLost::is($exception)) {
                 throw new MutexUnavailable('MySQL lock backend is unavailable.', 0, $exception);
             }
 

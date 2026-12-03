@@ -31,6 +31,9 @@ deptrac:
     - name: SchedulingLaravel
       collectors:
         - { type: directory, value: src/Scheduling/Infrastructure/Laravel/.* }
+    - name: SharedInfrastructure
+      collectors:
+        - { type: directory, value: src/Shared/Infrastructure/.* }
     - name: Illuminate
       collectors:
         - { type: classNameRegex, value: '#^Illuminate\\#' }
@@ -44,16 +47,18 @@ deptrac:
       collectors:
         - { type: classNameRegex, value: '#^Cron\\#' }
   ruleset:
+    SharedInfrastructure: []
     MutexDomain: []
-    MutexInfrastructure: [MutexDomain]
-    MutexLaravel: [MutexDomain, MutexInfrastructure, Illuminate]
+    MutexInfrastructure: [MutexDomain, SharedInfrastructure]
+    MutexLaravel: [MutexDomain, MutexInfrastructure, SharedInfrastructure, Illuminate]
     SchedulingDomain: [CronLib]
     SchedulingApplication: [SchedulingDomain, MutexDomain, Psr]
-    SchedulingInfrastructure: [SchedulingDomain, SchedulingApplication, Symfony, Psr]
+    SchedulingInfrastructure: [SchedulingDomain, SchedulingApplication, SharedInfrastructure, Symfony, Psr]
     SchedulingLaravel:
       - SchedulingDomain
       - SchedulingApplication
       - SchedulingInfrastructure
+      - SharedInfrastructure
       - MutexDomain
       - Illuminate
       - Symfony

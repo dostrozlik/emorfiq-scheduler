@@ -59,17 +59,23 @@ services:
   scheduler-1:
     <<: *app
     hostname: scheduler-1
-    command: php artisan schedule:work
+    command: sh docker/scheduler/work.sh
+    init: true
+    stop_grace_period: 30s
     environment:
       <<: *app-env
       SCHEDULER_MUTEX: ${SCHEDULER_MUTEX:-redis}
+      TINI_KILL_PROCESS_GROUP: 1
     profiles: [scheduler]
 
   scheduler-2:
     <<: *app
     hostname: scheduler-2
-    command: php artisan schedule:work
+    command: sh docker/scheduler/work.sh
+    init: true
+    stop_grace_period: 30s
     environment:
       <<: *app-env
       SCHEDULER_MUTEX: ${SCHEDULER_MUTEX:-redis}
+      TINI_KILL_PROCESS_GROUP: 1
     profiles: [scheduler]

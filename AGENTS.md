@@ -23,6 +23,7 @@ Deptrac (`deptrac.yaml`) is the source of truth for what may import what; read i
 - Domain code imports no framework or infrastructure code.
 - Infrastructure code never imports Laravel; only the `Laravel/` sub-namespaces do.
 - Scheduling uses the mutex only through its Domain interfaces.
+- `src/Shared/Infrastructure` (`Emorfiq\Shared\Infrastructure`) holds infrastructure both modules use (`MySqlConnectionFactory` and its `ConnectionFailed`, `ConnectionLost` for telling a lost connection from other query failures); it depends on nothing but PHP and PDO.
 - Run `dc vendor/bin/deptrac analyse` after moving or adding classes.
 
 Module details: `src/Mutex/AGENTS.md`, `src/Scheduling/AGENTS.md`.
