@@ -29,7 +29,7 @@
 1. Lock names differing only in letter case (`Report` vs `report`) must be two distinct locks on every backend — MySQL `GET_LOCK` compares names case-insensitively. Pinned in Task 3 contract suite.
 2. A Redis lease that expired and was taken by another owner must never be deleted or extended by the old owner (`release()`/`refresh()`). Pinned in Task 5.
 3. Lock lost while the worker runs: the supervisor logs an error, does **not** kill the worker, and still records the real outcome. Pinned in Task 8.
-4. Huge or multibyte worker stderr: the stored error is the last 2 000 characters, never a broken UTF-8 sequence. Pinned in Task 8.
+4. Worker stderr containing secrets (DSN, token) or huge/multibyte output: nothing from stderr except a validated exception class name reaches the ledger; the log record carries at most the last 2 000 characters, valid UTF-8. Pinned in Task 8.
 5. Unknown task id or malformed slot on the `scheduler:run-task` command line: non-zero exit, readable message, no ledger row. Pinned in Task 9.
 
 ---
@@ -315,9 +315,10 @@ Lock name used by the supervisor: `LockName::fromString('task.' . $id->toString(
 
 - [ ] **Step 1: Write failing `TaskSupervisorTest`:**
   - `testRunsWorkerAndRecordsSuccess` — exit 0 → returns `Succeeded`; ledger row `Succeeded`, error `null`; lock released afterwards.
-  - `testRecordsFailureWithWorkerStderr` — exit 1, stderr `"RuntimeException: boom"` → `Failed`, error `"RuntimeException: boom"`.
-  - `testFailureWithEmptyStderrRecordsExitCode` — exit 137, stderr `''` → error `"exit code 137"`.
-  - `testStoresOnlyLastTwoThousandCharactersOfStderr` — stderr = `'x' × 500 . 'ř' × 2000` → stored error is `'ř' × 2000`, valid UTF-8 (`mb_check_encoding`). *(Review Focus 4)*
+  - `testRecordsOnlyExceptionClassAndExitCode` — exit 1, stderr `"RuntimeException: boom password=secret\nscheduler:failed-job-exception=RuntimeException"` → `Failed`, error exactly `"RuntimeException (exit code 1)"` (no `boom`, no `secret`). *(Review Focus 4)*
+  - `testFailureWithoutMarkerRecordsExitCode` — exit 137, stderr `'Killed'` → error `"exit code 137"`.
+  - `testInvalidMarkerIsIgnored` — marker `scheduler:failed-job-exception=Foo; DROP TABLE` → error `"exit code 1"`.
+  - `testLogsStderrTailOnFailure` — stderr = `'x' × 500 . 'ř' × 2000` (+ marker) → `SpyLogger` has one `error` record whose context `stderr` is the last 2 000 characters, valid UTF-8 (`mb_check_encoding`); the ledger error still contains no `ř`. *(Review Focus 4)*
   - `testSecondRunForSameSlotIsSkippedWithoutStartingWorker` — returns `SkippedAlreadyClaimed`; launcher started once; ledger has one row.
   - `testOverlappingRunIsRecordedAsSkippedOverlap` — lock `task.<id>` already held by another `InMemoryMutex` owner → `SkippedOverlap` row, worker never started.
   - `testTaskWithoutOverlapPreventionDoesNotTakeLock` — `preventOverlap: false`, lock held elsewhere → still runs, `Succeeded`.
@@ -330,7 +331,7 @@ Lock name used by the supervisor: `LockName::fromString('task.' . $id->toString(
 
 - [ ] **Step 3: Run** `dc vendor/bin/phpunit tests/Unit/Scheduling/Application` → FAIL.
 
-- [ ] **Step 4: Implement** following spec §6.2 (claim → optional lock → start → poll/refresh loop → finish → release in `finally`). Truncation uses `mb_substr($stderr, -2000)` after `trim`. On `LockLost` during refresh: log once at `error` level with task id and slot, stop refreshing, keep waiting.
+- [ ] **Step 4: Implement** following spec §6.2 (claim → optional lock → start → poll/refresh loop → finish → release in `finally`). The stored error follows spec §6.2 step 4 (marker regex `^scheduler:failed-job-exception=(\\?[A-Za-z_][A-Za-z0-9_]*(?:\\[A-Za-z_][A-Za-z0-9_]*)*)$`, last non-empty stderr line, `/D`). The logged tail uses `mb_substr(mb_scrub(trim($stderr)), -2000)`. On `LockLost` during refresh: log once at `error` level with task id and slot, stop refreshing, keep waiting.
 
 - [ ] **Step 5: Run** `dc composer check` → PASS. **Commit:** `feat(scheduling): supervise task runs with claim and lock`.
 
@@ -352,16 +353,16 @@ Lock name used by the supervisor: `LockName::fromString('task.' . $id->toString(
   - `MutexServiceProvider` binds `Mutex` singleton per `scheduler.mutex` (own `\PDO` / `\Redis`); unknown value → `\InvalidArgumentException`.
   - `SchedulingServiceProvider` binds `TaskRegistry` (singleton, filled from the loader), `RunLedger` → `MySqlRunLedger` (own `\PDO`), `JobFactory`, `WorkerLauncher` → `ProcessWorkerLauncher(PHP_BINARY, base_path('artisan'))`, `Clock` → `SystemClock`, `TaskSupervisor` (host `gethostname()`), registers both commands.
   - `scheduler:run-task {taskId} {slot}` — exit 0 for `Succeeded`/`Skipped*`, 1 for `Failed`, 2 for invalid input (prints the validation message, no ledger row).
-  - `scheduler:execute-job {taskId} {slot}` — hidden; on `\Throwable` writes `ClassName: message` to stderr, exit 1.
+  - `scheduler:execute-job {taskId} {slot}` — hidden; on `\Throwable` writes `ClassName: message` to stderr, then the marker line `scheduler:failed-job-exception=<FQCN>` as the last stderr line, exit 1.
   - Fixture jobs: `RecordingJob` appends `"<taskId> <slot>\n"` to the file in env `SCHEDULER_TEST_RECORD_FILE`; `FailingJob` throws `\RuntimeException('boom')`; `SlowJob` sleeps 2 s then records like `RecordingJob`. Fixture tasks: `fixture.recording` (`* * * * *`), `fixture.failing` (`* * * * *`), `fixture.slow` (`* * * * *`).
 
 - [ ] **Step 1: Write failing tests:**
   - `ConfigTaskLoaderTest`: maps a full definition; defaults (`UTC`, `true`); errors mention `tasks[1].cron` for an invalid cron, `tasks[0].job` for a non-`Job` class, `tasks[0].timezone` for `Mars/Base`; non-list input rejected.
   - `MutexServiceProviderTest`: `SCHEDULER_MUTEX=redis` resolves `RedisMutex`, `mysql` resolves `MySqlMutex`, `memcached` throws.
   - `ContainerJobFactoryTest`: creates fixture job; class not implementing `Job` → `\InvalidArgumentException`.
-  - `ProcessWorkerLauncherTest`: starts a real worker for `fixture.recording`; waits; exit 0 and the record file has `fixture.recording 2026-12-03T08:00Z`; for `fixture.failing` exit 1 and stderr contains `RuntimeException: boom`.
-  - `ExecuteJobCommandTest`: success exit 0; failure exit 1 with stderr text.
-  - `RunTaskCommandTest`: `scheduler:run-task fixture.recording 2026-12-03T08:00Z` → exit 0, ledger `succeeded`; same call again → exit 0, still one row; `fixture.failing` → exit 1, row `failed` with `boom`; `no.such-task` → exit 2, message contains `no.such-task`, ledger empty; slot `2026-12-03 08:00` → exit 2, ledger empty. *(Review Focus 5)*
+  - `ProcessWorkerLauncherTest`: starts a real worker for `fixture.recording`; waits; exit 0 and the record file has `fixture.recording 2026-12-03T08:00Z`; for `fixture.failing` exit 1, stderr contains `RuntimeException: boom` and ends with `scheduler:failed-job-exception=RuntimeException`.
+  - `ExecuteJobCommandTest`: success exit 0; failure exit 1, stderr text plus the marker line as the last line.
+  - `RunTaskCommandTest`: `scheduler:run-task fixture.recording 2026-12-03T08:00Z` → exit 0, ledger `succeeded`; same call again → exit 0, still one row; `fixture.failing` → exit 1, row `failed` with error exactly `RuntimeException (exit code 1)`; `no.such-task` → exit 2, message contains `no.such-task`, ledger empty; slot `2026-12-03 08:00` → exit 2, ledger empty. *(Review Focus 5)*
 
 - [ ] **Step 2: Run** `dc vendor/bin/phpunit tests/Unit/Scheduling/Infrastructure tests/Integration/Scheduling/Laravel tests/Integration/Mutex/MutexServiceProviderTest.php` → FAIL.
 
@@ -389,7 +390,7 @@ Lock name used by the supervisor: `LockName::fromString('task.' . $id->toString(
   - `LaravelSchedulerTest::testScheduleAddsToRegistryAndTasksListsThem`.
   - Demo job tests: `WriteHeartbeat` logs one info line containing the slot (spy logger); `GenerateSlowReport` with an injected `Clock` fake sleeps 150 000 ms of fake time then logs.
   - `ScheduleRunTest` (helper: if current second ≥ 50, sleep until the next minute so both runs share a slot):
-    - `testScheduleRunExecutesDueTasksInBackground` — run `php artisan schedule:run`; poll the ledger up to 15 s; `fixture.recording` `succeeded`, `fixture.failing` `failed` with `boom`; the record file contains `fixture.recording <current slot>`.
+    - `testScheduleRunExecutesDueTasksInBackground` — run `php artisan schedule:run`; poll the ledger up to 15 s; `fixture.recording` `succeeded`, `fixture.failing` `failed` with error `RuntimeException (exit code 1)`; the record file contains `fixture.recording <current slot>`.
     - `testConcurrentScheduleRunsExecuteEachTaskOncePerSlot` — start two `schedule:run` processes at once; after ≤ 15 s exactly one ledger row per task for the slot and exactly one `fixture.recording` line in the record file.
 
 - [ ] **Step 2: Run** → FAIL. **Step 3: Implement.** **Step 4: Run** `dc composer check` → PASS.

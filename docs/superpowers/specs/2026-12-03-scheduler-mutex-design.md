@@ -23,7 +23,8 @@ available, PHP 8 + Laravel + Symfony, Docker, CI, Kafka/RabbitMQ.
 1. Framework-free interfaces for Scheduler and Mutex, specified down to parameter and return types.
 2. A working implementation on Laravel that schedules and runs jobs at times given in crontab syntax.
 3. Our own mutex that fixes Laravel's failure modes (Section 4), with two backends: MySQL and Redis.
-4. A job runs **at most once per scheduled slot across all servers**, and never overlaps itself.
+4. A job runs **at most once per scheduled slot across all servers**, and never overlaps itself
+   while its lock is held (after a lost lease the worker keeps running, Section 7).
 5. Run history: every run is recorded (started, finished, outcome, host, error).
 6. Everything runs with `docker compose`; all checks and tests run in Docker.
 
@@ -86,7 +87,8 @@ The mutex backend and the claim store are independent, so "Redis mutex + MySQL c
 **5.5 Execution model — each due task in its own process.**
 Laravel's `schedule:run` runs due events sequentially in one process: a 10-minute job delays all
 later ones, a fatal error kills the rest. Instead, for each due task Laravel starts
-`php artisan scheduler:run-task <taskId> <slot>` in the background (`runInBackground()`). That
+`php artisan scheduler:run-task <taskId> <slot>` in the background (a foreground event whose shell
+command `(… &)` detaches it; `runInBackground()` would add a `schedule:finish` boot per task). That
 process claims the slot, takes the mutex, runs the job, records the result. Isolation per task;
 the lock is held by the process doing the work (required for `GET_LOCK`); maps 1:1 to crunz, which
 also runs each task as a process. Cost: one framework boot per task, a real process in tests.
@@ -124,7 +126,10 @@ Domain:
     (a general-purpose mutex needs waiting; the scheduler uses only `tryAcquire`)
 - `interface Lock`
   - `name(): LockName`
-  - `isHeld(): bool` — asks the backend whether this owner still holds it.
+  - `isHeld(): bool` — asks the backend whether this owner still holds it; throws `MutexUnavailable`
+    when the backend cannot be reached or cannot answer. A backend whose lock dies with its connection
+    returns `false` once that connection is lost (MySQL: only errors 2006, 2013, 4031); any other failed
+    ownership query throws and leaves the handle usable.
   - `refresh(): void` — extends the lease (Redis) / verifies the connection (MySQL);
     throws `LockLost` if no longer held.
   - `release(): void` — owner-checked; idempotent; never releases someone else's lock.
@@ -155,9 +160,12 @@ Domain:
 - `final readonly class ScheduledTask` — `TaskId $id`, `CronExpression $cron`,
   `class-string<Job> $job`, `DateTimeZone $timezone` (default UTC), `bool $preventOverlap`
   (default true).
-- `final class TaskRegistry` — `add(ScheduledTask)`, `get(TaskId): ScheduledTask`,
-  `all(): list<ScheduledTask>`; duplicate id → `DuplicateTask`; unknown → `UnknownTask`.
-- `enum RunOutcome` — `Succeeded`, `Failed`, `SkippedAlreadyClaimed`, `SkippedOverlap`.
+- `final class TaskRegistry` — `add(ScheduledTask)`, `defer(TaskId, Closure(): ScheduledTask)`,
+  `get(TaskId): ScheduledTask`, `all(): list<ScheduledTask>`; duplicate id → `DuplicateTask`;
+  unknown → `UnknownTask`. A deferred definition is built (and validated) on first use: `get()`
+  builds one task, `all()` every task, so a supervisor or worker validates only its own task.
+- `enum RunOutcome` — `Succeeded`, `Failed`, `SkippedAlreadyClaimed`, `SkippedOverlap`,
+  `SkippedShutdown`; `assertRecordable(?RunFailure)` is the one place of the `finish()` contract.
 
 Ports (Domain/Application interfaces):
 - `interface Scheduler` — the interface business code uses:
@@ -165,12 +173,19 @@ Ports (Domain/Application interfaces):
   The Laravel and (future) crunz backends read `tasks()` and translate them.
 - `interface RunLedger` —
   `claim(TaskId, ScheduledSlot, string $host, DateTimeImmutable $startedAt): ?RunId` (`null` = already claimed),
-  `finish(RunId, RunOutcome, DateTimeImmutable $finishedAt, ?string $error): void`.
+  `finish(RunId, RunOutcome, DateTimeImmutable $finishedAt, ?RunFailure $failure): void` (only
+  `Succeeded`, `Failed` and `SkippedOverlap` are recorded; `Failed` requires a failure, the other two
+  take none; anything else throws `\InvalidArgumentException` before the database is touched).
 - `interface JobFactory` — `create(class-string<Job> $class): Job`.
 - `interface WorkerLauncher` — `start(TaskId $id, ScheduledSlot $slot): Worker`.
 - `interface Worker` — `isRunning(): bool`, `exitCode(): ?int` (null while running),
-  `errorOutput(): string`.
+  `errorOutput(): string`, `stop(): void`, `failureClass(): ?string` (the exception class the worker
+  reported, only if it names an existing `Throwable`).
 - Clock: PSR-20 `Psr\Clock\ClockInterface`. Logging: PSR-3.
+- `interface RunHistoryPruner` — `prune(DateTimeImmutable $before, int $batchSize): int` deletes every
+  run whose slot is older, whatever its outcome (an implementation may keep runs that a host clock
+  running ahead puts before `$before`); `RunHistoryRetention` applies `scheduler.retention` (1 to
+  36 500 days, batch 100 to 50 000).
 
 Application:
 - `TaskSupervisor::run(TaskId $id, ScheduledSlot $slot): RunOutcome` — the algorithm:
@@ -178,44 +193,77 @@ Application:
   2. if `preventOverlap`: `mutex->tryAcquire(LockName "task.<id>")`; `null` → `finish(SkippedOverlap)`.
   3. `launcher->start()`; loop while `isRunning()`: sleep `pollIntervalMs` (default 200), and every
      `refreshIntervalMs` (default 10 000 = Redis TTL/3) call `lock->refresh()`. `LockLost` → log an
-     error and keep waiting; the worker is **not** killed, because stopping a job midway is less
-     safe than a possible overlap. Refresh on MySQL pings the dedicated connection,
-     which also keeps it clear of `wait_timeout`.
-  4. exit code 0 → `finish(Succeeded)`; otherwise `finish(Failed, error = last 2 000 chars of
-     errorOutput, or "exit code N")`.
-  5. `finally`: `release()` the lock if held. Any exception before the worker starts (mutex or
-     ledger backend down) → `finish(Failed, error)` if a claim exists, then rethrow.
+     error, stop refreshing and keep waiting; the worker is **not** killed, because stopping a job
+     midway is less safe than a possible overlap. `MutexUnavailable` from `refresh()` is treated as
+     a possibly transient backend blip: logged once per failure streak, refreshing continues on the
+     next interval. Refresh on MySQL pings the dedicated connection, which also keeps it clear of
+     `wait_timeout`. Both intervals must be at least 1 ms (the constructor rejects less), and the
+     mutex wiring rejects a renewal budget `refreshIntervalMs + pollIntervalMs` that is not strictly
+     below half of the Redis TTL, resp. half of the MySQL lock connection's `wait_timeout`.
+  4. exit code 0 → `finish(Succeeded)`; otherwise `finish(Failed, error)` where `error` is
+     `"<exception class> (exit code N)"` when the worker's stderr ends with the marker line
+     `scheduler:failed-job-exception=<FQCN>` (accepted only if ≤ 200 characters and naming an
+     existing `Throwable` class; the worker adapter that reads the marker checks existence, the
+     domain `RunFailure` only the format), else `"exit code N"`. Nothing else
+     from stderr is stored: job output can contain secrets (DSNs, tokens), and the ledger table
+     lives on in backups and replicas. The last 2 000 characters of stderr (scrubbed to valid
+     UTF-8; C0 and C1 controls other than newline and tab, U+2028/U+2029, bidi controls and ANSI
+     sequences removed) go to the PSR-3 log at `error`
+     level instead.
+  5. Any unexpected exception after the claim (mutex or launcher failure, or an error while
+     supervising) → if a worker was started, `stop()` it first; `finish(Failed, error = the
+     exception's bare class name)`; the message goes only to the log; rethrow. `finally`:
+     `release()` the lock if held; a failing release is logged and never replaces the recorded
+     result.
 - `JobExecutor::execute(TaskId $id, ScheduledSlot $slot): void` — used by the worker: looks up the
   task, creates the job via `JobFactory`, calls `run(JobContext)`. Knows nothing about locks or the
   ledger.
 
 Infrastructure (Laravel, `Emorfiq\Scheduling\Infrastructure\Laravel`):
 - `LaravelScheduler` implements `Scheduler` and is the only place that touches
-  `Illuminate\Console\Scheduling\Schedule`: for each task registers
-  `command('scheduler:run-task', [id, slot])->cron(...)->timezone(...)->runInBackground()->name(id)`.
+  `Illuminate\Console\Scheduling\Schedule`: for each task registers the foreground event
+  `exec('(php artisan scheduler:run-task <id> <slot> &)')->cron(...)->timezone(...)->when(isStillCurrent)
+  ->name(id)->appendOutputTo(log)`; its shell detaches the supervisor, so no `schedule:finish` (a second
+  framework boot per task and host) ever runs and after-callbacks must not be used.
   `slot` = minute in which `schedule:run` started (captured once per invocation, not `now()` per task).
+  Tasks scheduled after the Schedule is attached are registered at once; a Schedule takes one
+  `ScheduleRun` only (another one → `\LogicException`).
 - `RunTaskCommand` (`scheduler:run-task {taskId} {slot}`, the supervisor) calls `TaskSupervisor`;
-  exit code 0 for `Succeeded`/`Skipped*`, 1 for `Failed`.
+  exit code 0 for `Succeeded`, `SkippedAlreadyClaimed` and `SkippedOverlap`, 1 for `Failed` and
+  `SkippedShutdown`, 2 for invalid input.
 - `ExecuteJobCommand` (`scheduler:execute-job {taskId} {slot}`, the worker; hidden from
-  `artisan list`) calls `JobExecutor`; uncaught exception → message to stderr, exit 1.
+  `artisan list`) calls `JobExecutor`; uncaught exception → `ClassName: message` to stderr,
+  then the marker line `scheduler:failed-job-exception=<FQCN>` as the last stderr line, exit 1.
 - `ProcessWorkerLauncher` implements `WorkerLauncher` with `symfony/process`
   (`php artisan scheduler:execute-job …`, no timeout).
 - `ContainerJobFactory` implements `JobFactory` via Laravel's container.
+- `PruneRunsCommand` (`scheduler:prune-runs {--days=} {--batch=}`) and the job
+  `App\Jobs\Scheduled\PruneRunHistory` (task `scheduler.prune-runs`, daily 03:15 UTC) prune the history;
+  invalid options or `scheduler.retention.*` settings exit with 2. `MySqlRunHistoryPruner` deletes by
+  primary-key ranges in autocommit batches (a batch is an id range of `batchSize`, so at most that many
+  rows; after an empty batch it jumps to the next old id) and never deletes runs of the last day by
+  the database's clock.
 - `MySqlRunLedger` over PDO; table `scheduled_task_runs` (Laravel migration):
-  `id` BIGINT PK, `task_id` VARCHAR(100), `slot` DATETIME, `host` VARCHAR(255), `outcome`
-  VARCHAR(32) NULL (NULL = running), `error` TEXT NULL, `started_at` DATETIME(6),
-  `finished_at` DATETIME(6) NULL, UNIQUE(`task_id`, `slot`).
+  `id` BIGINT PK, `task_id` VARCHAR(100) ascii_bin, `slot` DATETIME, `host` VARCHAR(255), `outcome`
+  VARCHAR(32) ascii_bin NULL (NULL = result not recorded yet), `error` TEXT NULL, `started_at`
+  DATETIME(6), `finished_at` DATETIME(6) NULL, UNIQUE(`task_id`, `slot`), INDEX(`slot`),
+  INDEX(`outcome`, `slot`). Ledger and lock use dedicated connections from `MySqlConnectionFactory`
+  (optional TLS via `MYSQL_ATTR_SSL_CA`; an empty or blank `SCHEDULER_MYSQL_SSL_VERIFY` keeps verification on, a
+  non-boolean one is rejected); Redis authenticates with an optional ACL username.
 - Service provider: binds `Mutex` (config `scheduler.mutex = mysql|redis`), `RunLedger`, `JobFactory`,
-  `Scheduler`, clock, logger; registers tasks from `config/scheduler.php` (list of id, cron, job,
-  timezone, preventOverlap).
+  `Scheduler`, clock, logger; registers tasks from `config/scheduler-tasks.php` (list of id, cron, job,
+  timezone, preventOverlap), deferred into the registry.
 - Demo: two example jobs; docker compose runs **two scheduler containers** (`schedule:work`) against
   the same MySQL/Redis to show exactly-once execution in the ledger.
 
 ## 7. Error behaviour
 
-- Job throws or the worker dies (fatal error, OOM) → worker exits non-zero → `Failed` with stderr
-  tail; other tasks unaffected (separate processes).
-- Mutex backend down → `MutexUnavailable` → run recorded `Failed` with that error.
+- Job throws or the worker dies (fatal error, OOM) → worker exits non-zero → `Failed` with the
+  exception class and exit code (or only the exit code); stderr tail is logged as a list of lines (so a job cannot
+  forge log records), never stored; other tasks unaffected (separate processes).
+- Mutex backend down at acquire → `MutexUnavailable` → run recorded `Failed` with error
+  `Emorfiq\Mutex\Domain\MutexUnavailable` (class name only). Down during refresh → logged,
+  refreshing retried.
 - Ledger (MySQL) down → supervisor fails before running the job (no claim, no run); logged.
 - Supervisor killed (SIGKILL/OOM) after claim → row stays `outcome = NULL`; lock freed by backend;
   the orphaned worker may finish on its own. README documents it; no automatic cleanup.
