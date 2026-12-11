@@ -30,7 +30,7 @@ services:
     <<: *app
 
   mysql:
-    image: mysql:9.7.4@sha256:c9a3824e69ce61f18b2573ec26639904bd83e772e922439523729983d0d12330
+    image: mysql:26.10.0.1@sha256:93c94e990e630c23f5ad4858b2c0484db7679c931b5cde924783c0cdc312223e
     environment:
       MYSQL_ROOT_PASSWORD: root
       # root may log in only from inside the container.
